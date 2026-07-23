@@ -34,6 +34,7 @@ export interface AppState {
   isWorkspaceSwitcherOpen: boolean;
   searchPaneId: string | null;
   badgedTabIds: Set<string>;
+  quickTerminalOpen: boolean;
   
   addTab: () => void;
   closeTab: (id: string) => void;
@@ -73,6 +74,9 @@ export interface AppState {
   moveTabToNewWindow?: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeTabsToRight: (tabId: string) => void;
+
+  // Quick Terminal
+  setQuickTerminalOpen: (isOpen: boolean) => void;
 }
 
 const generateId = () => `id-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -130,6 +134,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isWorkspaceSwitcherOpen: false,
   searchPaneId: null,
   badgedTabIds: new Set<string>(),
+  quickTerminalOpen: false,
 
   // ── Tab actions ──────────────────────────────────────────
   addTab: () => set((state) => {
@@ -558,6 +563,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newTabs = state.tabs.slice(0, index + 1);
     return { tabs: newTabs, activeTabId: tabId };
   }),
+
+  setQuickTerminalOpen: (isOpen: boolean) => set({ quickTerminalOpen: isOpen }),
 }));
 
 // ── Debounced disk save (replaces the buggy subscribe loop) ──

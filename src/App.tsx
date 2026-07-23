@@ -4,11 +4,12 @@ import PaneTree from "./components/PaneTree";
 import SettingsPanel from "./components/SettingsModal";
 import CommandPalette from "./components/CommandPalette";
 import ContextMenu from "./components/ContextMenu";
+import QuickTerminal from "./components/QuickTerminal";
 import WorkspaceSidebar from "./components/WorkspaceSwitcher";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore, PaneNode } from "./lib/store";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { TerminalRegistry } from "./lib/TerminalRegistry";
 import { ensureNotificationPermission, setupNotificationFocusListener } from "./lib/notifications";
 import { themes } from "./lib/theme";
@@ -22,10 +23,26 @@ function getLuminance(hex: string) {
 }
 
 export default function App() {
-  const appWindow = getCurrentWindow();
   const { tabs, workspaces, activeTabId, addTab, loadSettings, loadWorkspaces, toggleWorkspaceSwitcher, toggleSettings, settings, updatePaneCwd } = useAppStore();
+  const [appWindow, setAppWindow] = useState<any>(null);
+
+  useEffect(() => {
+    // Initialize Tauri window only when running inside Tauri
+    try {
+      if (typeof window !== 'undefined' && (window as any).__TAURI__) {
+        const w = getCurrentWindow();
+        setAppWindow(w);
+      } else {
+        setAppWindow(null);
+      }
+    } catch (e) {
+      // getCurrentWindow can throw if Tauri metadata is unavailable in web context
+      setAppWindow(null);
+    }
+  }, []);
 
   const handleResize = (direction: any) => (e: React.PointerEvent) => {
+    if (!appWindow) return;
     e.preventDefault();
     e.stopPropagation();
     appWindow.startResizeDragging(direction);
@@ -134,6 +151,7 @@ export default function App() {
       <SettingsPanel />
       <CommandPalette />
       <ContextMenu />
+      <QuickTerminal />
       {settings?.workspaceSwitcherMode !== 'sidebar' && <WorkspaceSidebar />}
       {/* Invisible resize handles */}
       <div className="absolute top-0 left-0 w-full h-2 cursor-n-resize z-50" onPointerDown={handleResize('North')} />
