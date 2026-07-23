@@ -502,16 +502,21 @@ export const TerminalRegistry = {
     })();
 
     instance.cwdInterval = window.setInterval(async () => {
-      if (instance.ptyId && !instance.disposed) {
-        try {
-          const currentCwd = await invoke<string>("get_pty_cwd", {
-            id: instance.ptyId,
-          });
-          if (currentCwd && currentCwd !== ".") {
-            instance.cwd = currentCwd;
-            useAppStore.getState().updatePaneCwd(paneId, currentCwd);
-          }
-        } catch (e) {}
+      try {
+        if (instance.disposed || !instance.ptyId) return;
+        const activeTabId = useAppStore.getState().activeTabId;
+        // Only poll CWD for panes that are in the active tab to reduce IPC on old machines
+        if (activeTabId !== tabId) return;
+
+        const currentCwd = await invoke<string>("get_pty_cwd", {
+          id: instance.ptyId,
+        });
+        if (currentCwd && currentCwd !== ".") {
+          instance.cwd = currentCwd;
+          useAppStore.getState().updatePaneCwd(paneId, currentCwd);
+        }
+      } catch (e) {
+        // ignore polling errors
       }
     }, 5000);
 
