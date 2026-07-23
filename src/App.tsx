@@ -2,6 +2,8 @@ import Titlebar from "./components/Titlebar";
 import TabBar from "./components/TabBar";
 import PaneTree from "./components/PaneTree";
 import SettingsPanel from "./components/SettingsModal";
+import CommandPalette from "./components/CommandPalette";
+import ContextMenu from "./components/ContextMenu";
 import WorkspaceSidebar from "./components/WorkspaceSwitcher";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useAppStore, PaneNode } from "./lib/store";
@@ -114,6 +116,8 @@ export default function App() {
   return (
     <div className="w-screen h-screen bg-transparent relative flex flex-col">
       <SettingsPanel />
+      <CommandPalette />
+      <ContextMenu />
       {settings?.workspaceSwitcherMode !== 'sidebar' && <WorkspaceSidebar />}
       {/* Invisible resize handles */}
       <div className="absolute top-0 left-0 w-full h-2 cursor-n-resize z-50" onPointerDown={handleResize('North')} />

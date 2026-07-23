@@ -3,18 +3,26 @@ import { FitAddon } from "@xterm/addon-fit";
 import { LigaturesAddon } from "@xterm/addon-ligatures";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
-import { spawnPty, writePty, resizePty, killPty, onPtyOutput } from "./ptyClient";
+import { WebglAddon } from "@xterm/addon-webgl";
+import {
+  spawnPty,
+  writePty,
+  resizePty,
+  killPty,
+  onPtyOutput,
+} from "./ptyClient";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { sendPaneNotification } from "./notifications";
 import { themes, Settings } from "./theme";
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "./store";
 
 export interface TerminalInstance {
   terminal: Terminal;
   fitAddon: FitAddon;
   searchAddon: SearchAddon;
+  webglAddon?: WebglAddon;
   domElement: HTMLElement;
   ghostElement: HTMLElement;
   ptyId: string | null;
@@ -27,6 +35,9 @@ export interface TerminalInstance {
   paneId: string;
   cwd?: string;
   currentSuggestion?: string;
+  writeBuffer: string[];
+  writeBufferTimer: number | null;
+  suggestionDebounceTimer: number | null;
 }
 
 const registry = new Map<string, TerminalInstance>();
@@ -38,12 +49,13 @@ export const TerminalRegistry = {
     paneId: string,
     tabId: string,
     initialCwd: string,
-    settings: Settings
+    settings: Settings,
   ) => {
     if (registry.has(paneId)) return registry.get(paneId)!;
 
-    const themeColors = themes[settings.themeId]?.colors || themes['default'].colors;
-    
+    const themeColors =
+      themes[settings.themeId]?.colors || themes["default"].colors;
+
     const terminal = new Terminal({
       fontFamily: settings.fontFamily,
       fontSize: settings.fontSize,
@@ -53,7 +65,7 @@ export const TerminalRegistry = {
       allowProposedApi: true,
     });
 
-    const domElement = document.createElement('div');
+    const domElement = document.createElement("div");
     domElement.className = "w-full h-full";
     // Important: we don't apply paddings here if the parent does, but we can just use 100%
 
@@ -75,7 +87,9 @@ export const TerminalRegistry = {
     // WebLinks addon
     const webLinksAddon = new WebLinksAddon((event, uri) => {
       event.preventDefault();
-      openUrl(uri).catch((err: any) => console.error("Failed to open URL:", err));
+      openUrl(uri).catch((err: any) =>
+        console.error("Failed to open URL:", err),
+      );
     });
     terminal.loadAddon(webLinksAddon);
 
@@ -88,7 +102,7 @@ export const TerminalRegistry = {
     ghostElement.style.fontFamily = settings.fontFamily;
     ghostElement.style.fontSize = `${settings.fontSize}px`;
     ghostElement.style.lineHeight = "normal";
-    
+
     // We wrap domElement and ghostElement in a container so we can position ghost text
     const containerElement = document.createElement("div");
     containerElement.style.position = "relative";
@@ -111,8 +125,29 @@ export const TerminalRegistry = {
       watched: false,
       tabId,
       paneId,
+      writeBuffer: [],
+      writeBufferTimer: null,
+      suggestionDebounceTimer: null,
     };
     registry.set(paneId, instance);
+
+    // Try to load WebGL addon for GPU-accelerated rendering (5-45x faster)
+    requestAnimationFrame(() => {
+      if (!instance.disposed) {
+        try {
+          const webglAddon = new WebglAddon();
+          terminal.loadAddon(webglAddon);
+          instance.webglAddon = webglAddon;
+          console.log("WebGL renderer enabled for pane:", paneId);
+        } catch (err) {
+          console.warn(
+            "WebGL rendering unavailable (fallback to DOM):",
+            err,
+          );
+          // Fallback to DOM renderer is automatic
+        }
+      }
+    });
 
     // Title change sync
     terminal.onTitleChange((title) => {
@@ -130,7 +165,7 @@ export const TerminalRegistry = {
             tabId,
             paneId,
             "Terminal Bell",
-            `A terminal in your workspace needs attention.`
+            `A terminal in your workspace needs attention.`,
           );
         }
       }
@@ -138,12 +173,17 @@ export const TerminalRegistry = {
 
     // Custom Key Handler
     terminal.attachCustomKeyEventHandler((event) => {
-      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-      
+      const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
+
       // Copy (Ctrl+Shift+C or Cmd+C)
-      if ((!isMac && event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'c') || 
-          (isMac && event.metaKey && event.key.toLowerCase() === 'c')) {
-        if (event.type === 'keydown') {
+      if (
+        (!isMac &&
+          event.ctrlKey &&
+          event.shiftKey &&
+          event.key.toLowerCase() === "c") ||
+        (isMac && event.metaKey && event.key.toLowerCase() === "c")
+      ) {
+        if (event.type === "keydown") {
           const selection = terminal.getSelection();
           if (selection) {
             navigator.clipboard.writeText(selection);
@@ -154,12 +194,17 @@ export const TerminalRegistry = {
       }
 
       // Smart Ctrl+C (Copy if selected, else interrupt)
-      if (!isMac && event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'c') {
+      if (
+        !isMac &&
+        event.ctrlKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "c"
+      ) {
         const settings = useAppStore.getState().settings;
         if (settings.smartCtrlC) {
           const selection = terminal.getSelection();
           if (selection) {
-            if (event.type === 'keydown') {
+            if (event.type === "keydown") {
               navigator.clipboard.writeText(selection);
               terminal.clearSelection();
             }
@@ -169,16 +214,27 @@ export const TerminalRegistry = {
       }
 
       // Paste (Ctrl+Shift+V or Cmd+V or Ctrl+V)
-      if ((!isMac && event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'v') || 
-          (!isMac && event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'v') ||
-          (isMac && event.metaKey && event.key.toLowerCase() === 'v')) {
-        if (event.type === 'keydown') {
-          navigator.clipboard.readText().then((text) => {
-            if (instance.ptyId) {
-              const encoder = new TextEncoder();
-              writePty(instance.ptyId, encoder.encode(text));
-            }
-          }).catch(err => console.error("Paste failed:", err));
+      if (
+        (!isMac &&
+          event.ctrlKey &&
+          event.shiftKey &&
+          event.key.toLowerCase() === "v") ||
+        (!isMac &&
+          event.ctrlKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === "v") ||
+        (isMac && event.metaKey && event.key.toLowerCase() === "v")
+      ) {
+        if (event.type === "keydown") {
+          navigator.clipboard
+            .readText()
+            .then((text) => {
+              if (instance.ptyId) {
+                const encoder = new TextEncoder();
+                writePty(instance.ptyId, encoder.encode(text));
+              }
+            })
+            .catch((err) => console.error("Paste failed:", err));
         }
         return false;
       }
@@ -186,10 +242,10 @@ export const TerminalRegistry = {
       const mod = isMac ? event.metaKey : event.ctrlKey;
       if (mod) {
         const key = event.key.toLowerCase();
-        
+
         // Terminal Search (Ctrl+F or Cmd+F)
-        if (key === 'f') {
-          if (event.type === 'keydown') {
+        if (key === "f") {
+          if (event.type === "keydown") {
             event.preventDefault();
             event.stopPropagation();
             useAppStore.getState().setSearchPane(paneId);
@@ -197,21 +253,23 @@ export const TerminalRegistry = {
           return false;
         }
 
-        if (['t', 'w', 'd', 'k', ','].includes(key) || (key >= '1' && key <= '9')) {
-          if (event.type === 'keydown') {
+        if (
+          ["t", "w", "d", "k", ","].includes(key) ||
+          (key >= "1" && key <= "9")
+        ) {
+          if (event.type === "keydown") {
             event.preventDefault();
             event.stopPropagation();
             const state = useAppStore.getState();
-            if (key === 't') state.addTab();
-            else if (key === 'w') {
+            if (key === "t") state.addTab();
+            else if (key === "w") {
               if (state.activeTabId && paneId) state.closePane(paneId);
-            }
-            else if (key === 'd') {
-              if (state.activeTabId && paneId) state.splitPane(event.shiftKey ? 'horizontal' : 'vertical');
-            }
-            else if (key === 'k') state.toggleWorkspaceSwitcher();
-            else if (key === ',') state.toggleSettings();
-            else if (key >= '1' && key <= '9') {
+            } else if (key === "d") {
+              if (state.activeTabId && paneId)
+                state.splitPane(event.shiftKey ? "horizontal" : "vertical");
+            } else if (key === "k") state.toggleWorkspaceSwitcher();
+            else if (key === ",") state.toggleSettings();
+            else if (key >= "1" && key <= "9") {
               const idx = parseInt(key) - 1;
               if (state.tabs[idx]) state.setActiveTab(state.tabs[idx].id);
             }
@@ -223,10 +281,33 @@ export const TerminalRegistry = {
     });
 
     const encoder = new TextEncoder();
+    
+    // PTY write buffering helper: accumulate writes over ~16ms windows (60fps)
+    const flushWriteBuffer = () => {
+      if (instance.writeBuffer.length > 0 && instance.ptyId) {
+        const combined = instance.writeBuffer.join("");
+        instance.writeBuffer = [];
+        instance.writeBufferTimer = null;
+        writePty(instance.ptyId, encoder.encode(combined));
+      }
+    };
+
+    const bufferedWrite = (data: string) => {
+      instance.writeBuffer.push(data);
+      if (instance.writeBufferTimer === null) {
+        instance.writeBufferTimer = window.setTimeout(flushWriteBuffer, 16);
+      }
+    };
+
     terminal.onData((data) => {
       if (instance.ptyId) {
-        if (data === '\r') {
+        if (data === "\r") {
           // User hit enter, extract the command from the current line
+          if (instance.writeBufferTimer !== null) {
+            clearTimeout(instance.writeBufferTimer);
+            flushWriteBuffer();
+          }
+          
           const buffer = terminal.buffer.active;
           const lineY = buffer.cursorY + buffer.baseY;
           const line = buffer.getLine(lineY);
@@ -235,63 +316,103 @@ export const TerminalRegistry = {
             const match = text.match(/(?:[\$#>%]|\u27F6)\s+(.*)$/);
             let cmd = match ? match[1] : text.trim();
             if (cmd) {
-              invoke('save_command', { cwd: instance.cwd || '.', command: cmd }).catch(console.error);
+              invoke("save_command", {
+                cwd: instance.cwd || ".",
+                command: cmd,
+              }).catch(console.error);
             }
           }
           // Clear suggestion
           instance.currentSuggestion = undefined;
           instance.ghostElement.textContent = "";
-        } else if ((data === '\t' || data === '\x1b[C') && instance.currentSuggestion) {
+          
+          bufferedWrite(data);
+        } else if (
+          (data === "\t" || data === "\x1b[C") &&
+          instance.currentSuggestion
+        ) {
           // Tab or Right-Arrow completes the suggestion
+          if (instance.writeBufferTimer !== null) {
+            clearTimeout(instance.writeBufferTimer);
+            flushWriteBuffer();
+          }
           writePty(instance.ptyId, encoder.encode(instance.currentSuggestion));
           instance.currentSuggestion = undefined;
           instance.ghostElement.textContent = "";
           return;
+        } else {
+          bufferedWrite(data);
         }
-        
-        writePty(instance.ptyId, encoder.encode(data));
       }
     });
 
-    // Update ghost text overlay on every terminal render or cursor move
-    terminal.onCursorMove(async () => {
+    // LRU cache for suggestions (max 50 entries)
+    const suggestionCache = new Map<string, string[]>();
+    const suggestionCacheOrder: string[] = [];
+    const maxCacheSize = 50;
+
+    const getSuggestionCached = async (cwd: string, prefix: string): Promise<string[]> => {
+      const key = `${cwd}:${prefix}`;
+      if (suggestionCache.has(key)) {
+        return suggestionCache.get(key)!;
+      }
+      
+      const suggestions = await invoke<string[]>("get_suggestions", {
+        cwd,
+        prefix,
+      });
+      
+      suggestionCache.set(key, suggestions || []);
+      suggestionCacheOrder.push(key);
+      
+      if (suggestionCacheOrder.length > maxCacheSize) {
+        const oldest = suggestionCacheOrder.shift();
+        if (oldest) suggestionCache.delete(oldest);
+      }
+      
+      return suggestions || [];
+    };
+
+    let suggestionDebounceTimer: number | null = null;
+    const updateGhostText = async () => {
       if (!instance.ptyId) return;
       const buffer = terminal.buffer.active;
       const lineY = buffer.cursorY + buffer.baseY;
       const line = buffer.getLine(lineY);
-      
+
       instance.ghostElement.textContent = "";
       instance.currentSuggestion = undefined;
-      
+
       if (line) {
         const text = line.translateToString(true);
         const match = text.match(/(?:[\$#>%]|\u27F6)\s+(.*)$/);
-        
+
         // Only fetch suggestions if we are at the end of the line
         if (match && buffer.cursorX >= text.length) {
           const prefix = match[1];
           if (prefix.length > 0) {
             try {
-              const suggestions = await invoke<string[]>('get_suggestions', { cwd: instance.cwd || '.', prefix });
+              const suggestions = await getSuggestionCached(instance.cwd || ".", prefix);
               if (suggestions && suggestions.length > 0) {
                 const suggestion = suggestions[0];
                 const remaining = suggestion.substring(prefix.length);
                 if (remaining.length > 0) {
                   instance.currentSuggestion = remaining;
-                  
-                  // Position the ghost text exactly over the cursor
-                  // Use a small timeout to allow xterm.js to render the updated cursor position in the DOM
-                  setTimeout(() => {
+
+                  // Position the ghost text exactly over the cursor using requestAnimationFrame
+                  requestAnimationFrame(() => {
                     if (instance.currentSuggestion !== remaining) return;
-                    const cursorNode = terminal.element?.querySelector('.xterm-cursor');
+                    const cursorNode =
+                      terminal.element?.querySelector(".xterm-cursor");
                     if (cursorNode) {
                       const rect = cursorNode.getBoundingClientRect();
-                      const termRect = instance.domElement.getBoundingClientRect();
+                      const termRect =
+                        instance.domElement.getBoundingClientRect();
                       instance.ghostElement.textContent = remaining;
                       instance.ghostElement.style.left = `${rect.left - termRect.left}px`;
                       instance.ghostElement.style.top = `${rect.top - termRect.top}px`;
                     }
-                  }, 20);
+                  });
                 }
               }
             } catch (e) {
@@ -300,11 +421,26 @@ export const TerminalRegistry = {
           }
         }
       }
+    };
+
+    terminal.onCursorMove(() => {
+      if (suggestionDebounceTimer !== null) {
+        clearTimeout(suggestionDebounceTimer);
+      }
+      suggestionDebounceTimer = window.setTimeout(() => {
+        updateGhostText().catch(console.error);
+        suggestionDebounceTimer = null;
+        instance.suggestionDebounceTimer = null;
+      }, 150);
+      instance.suggestionDebounceTimer = suggestionDebounceTimer;
     });
 
     (async () => {
       try {
-        instance.ptyId = await spawnPty(initialCwd || ".", settings.promptStyle);
+        instance.ptyId = await spawnPty(
+          initialCwd || ".",
+          settings.promptStyle,
+        );
         if (instance.disposed) {
           killPty(instance.ptyId);
           return;
@@ -315,20 +451,26 @@ export const TerminalRegistry = {
         });
 
         // Listen for process exit — notify if watched and runtime exceeds threshold
-        const exitUnlisten = await listen<number>(`pty-exited-${instance.ptyId}`, (event) => {
-          const runtimeSecs = event.payload;
-          if (instance.watched) {
-            const settings = useAppStore.getState().settings;
-            if (settings.notificationsEnabled && runtimeSecs >= settings.notificationMinRuntime) {
-              sendPaneNotification(
-                tabId,
-                paneId,
-                "Process Finished",
-                `A long-running process exited after ${runtimeSecs}s.`
-              );
+        const exitUnlisten = await listen<number>(
+          `pty-exited-${instance.ptyId}`,
+          (event) => {
+            const runtimeSecs = event.payload;
+            if (instance.watched) {
+              const settings = useAppStore.getState().settings;
+              if (
+                settings.notificationsEnabled &&
+                runtimeSecs >= settings.notificationMinRuntime
+              ) {
+                sendPaneNotification(
+                  tabId,
+                  paneId,
+                  "Process Finished",
+                  `A long-running process exited after ${runtimeSecs}s.`,
+                );
+              }
             }
-          }
-        });
+          },
+        );
         instance.unlistenExit = exitUnlisten;
 
         resizePty(instance.ptyId, terminal.rows, terminal.cols);
@@ -341,7 +483,9 @@ export const TerminalRegistry = {
     instance.cwdInterval = window.setInterval(async () => {
       if (instance.ptyId && !instance.disposed) {
         try {
-          const currentCwd = await invoke<string>('get_pty_cwd', { id: instance.ptyId });
+          const currentCwd = await invoke<string>("get_pty_cwd", {
+            id: instance.ptyId,
+          });
           if (currentCwd && currentCwd !== ".") {
             instance.cwd = currentCwd;
             useAppStore.getState().updatePaneCwd(paneId, currentCwd);
@@ -358,6 +502,12 @@ export const TerminalRegistry = {
     if (instance) {
       instance.disposed = true;
       window.clearInterval(instance.cwdInterval);
+      if (instance.writeBufferTimer !== null) {
+        clearTimeout(instance.writeBufferTimer);
+      }
+      if (instance.suggestionDebounceTimer !== null) {
+        clearTimeout(instance.suggestionDebounceTimer);
+      }
       if (instance.unlisten) instance.unlisten();
       if (instance.unlistenExit) instance.unlistenExit();
       if (instance.ptyId) killPty(instance.ptyId).catch(() => {});
@@ -376,7 +526,8 @@ export const TerminalRegistry = {
   },
 
   updateSettings: (settings: Settings) => {
-    const themeColors = themes[settings.themeId]?.colors || themes['default'].colors;
+    const themeColors =
+      themes[settings.themeId]?.colors || themes["default"].colors;
     for (const instance of registry.values()) {
       instance.terminal.options.fontFamily = settings.fontFamily;
       instance.terminal.options.fontSize = settings.fontSize;

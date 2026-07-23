@@ -89,7 +89,11 @@ export default function Titlebar() {
   return (
     <div
       onPointerDown={handleDrag}
-      className="h-[38px] flex items-center shrink-0 w-full select-none bg-[var(--bg-surface-2)] border-b border-[var(--border-highlight)]"
+      className="h-[38px] flex items-center shrink-0 w-full select-none bg-[var(--bg-surface-2)] border-b border-[var(--border-color)] backdrop-blur-xl bg-opacity-80"
+      style={{
+        WebkitBackdropFilter: "blur(20px)",
+        backdropFilter: "blur(20px)",
+      }}
     >
       {isMac && (
         <div className="pl-2 h-full flex items-center">

@@ -26,6 +26,7 @@ export interface Workspace {
 interface AppState {
   tabs: Tab[];
   activeTabId: string | null;
+  activePaneId: string | null;
   workspaces: Workspace[];
   activeWorkspaceId: string | null;
   settings: Settings;
@@ -114,6 +115,7 @@ export { countLeaves };
 export const useAppStore = create<AppState>((set, get) => ({
   tabs: [{ id: 'tab-0', title: 'Terminal', root: { type: 'leaf', id: 'pane-0' }, activePaneId: 'pane-0' }],
   activeTabId: 'tab-0',
+  activePaneId: 'pane-0',
   workspaces: [],
   activeWorkspaceId: null,
   settings: defaultSettings,
@@ -141,27 +143,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const newTab: Tab = { id, title: 'Terminal', root: { type: 'leaf', id: paneId, cwd }, activePaneId: paneId };
-    return { tabs: [...state.tabs, newTab], activeTabId: id };
+    return { tabs: [...state.tabs, newTab], activeTabId: id, activePaneId: paneId };
   }),
 
   closeTab: (id: string) => set((state) => {
     const newTabs = state.tabs.filter(t => t.id !== id);
     let newActiveId = state.activeTabId;
+    let newActivePaneId = state.activePaneId;
     if (state.activeTabId === id && newTabs.length > 0) {
       const closedIndex = state.tabs.findIndex(t => t.id === id);
       const nextIndex = Math.min(closedIndex, newTabs.length - 1);
       newActiveId = newTabs[nextIndex].id;
+      newActivePaneId = newTabs[nextIndex].activePaneId;
     } else if (newTabs.length === 0) {
       newActiveId = null;
+      newActivePaneId = null;
     }
-    return { tabs: newTabs, activeTabId: newActiveId };
+    return { tabs: newTabs, activeTabId: newActiveId, activePaneId: newActivePaneId };
   }),
 
   setActiveTab: (id: string) => set((state) => {
     // Clear badge when switching to a tab
     const newBadges = new Set(state.badgedTabIds);
     newBadges.delete(id);
-    return { activeTabId: id, badgedTabIds: newBadges };
+    const activeTab = state.tabs.find(t => t.id === id);
+    return { activeTabId: id, activePaneId: activeTab?.activePaneId || null, badgedTabIds: newBadges };
   }),
 
   updateTabTitle: (id: string, title: string) => set((state) => ({
@@ -172,6 +178,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActivePane: (paneId: string) => set((state) => {
     if (!state.activeTabId) return state;
     return {
+      activePaneId: paneId,
       tabs: state.tabs.map(tab => tab.id === state.activeTabId ? { ...tab, activePaneId: paneId } : tab)
     };
   }),
