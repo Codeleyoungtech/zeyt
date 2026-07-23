@@ -1,58 +1,24 @@
 import { useAppStore, AppState } from "./store";
 
-// Memoized selector for active tab
-export const useActiveTab = () => {
-  return useAppStore((state: AppState) =>
-    state.tabs.find((t) => t.id === state.activeTabId)
-  );
-};
+// Active tab object (returns reference from store)
+export const useActiveTab = () => useAppStore((s: AppState) => s.tabs.find(t => t.id === s.activeTabId));
 
-// Memoized selector for active pane
-export const useActivePane = () => {
-  return useAppStore((state: AppState) => state.activePaneId);
-};
+// Active IDs
+export const useActiveTabId = () => useAppStore((s: AppState) => s.activeTabId);
+export const useActivePaneId = () => useAppStore((s: AppState) => s.activePaneId);
+export const useActiveWorkspaceId = () => useAppStore((s: AppState) => s.activeWorkspaceId);
 
-// Memoized selector for active tab's panes
-export const useActivePanes = () => {
-  return useAppStore((state: AppState) => {
-    const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
-    return {
-      root: activeTab?.root,
-      activePaneId: activeTab?.activePaneId,
-    };
-  });
-};
+// Tabs array
+export const useTabs = () => useAppStore((s: AppState) => s.tabs);
 
-// Memoized selector for tabs (extract from store)
-export const useTabs = () => {
-  return useAppStore((state: AppState) => state.tabs);
-};
+// Settings
+export const useSettings = () => useAppStore((s: AppState) => s.settings);
 
-// Memoized selector for settings
-export const useSettings = () => {
-  return useAppStore((state: AppState) => state.settings);
-};
+// Workspaces
+export const useWorkspaces = () => useAppStore((s: AppState) => s.workspaces);
 
-// Memoized selector for workspaces
-export const useWorkspaces = () => {
-  return useAppStore((state: AppState) => state.workspaces);
-};
-
-// Memoized selector for UI state
-export const useUIState = () => {
-  return useAppStore((state: AppState) => ({
-    isSettingsOpen: state.isSettingsOpen,
-    isWorkspaceSwitcherOpen: state.isWorkspaceSwitcherOpen,
-    searchPaneId: state.searchPaneId,
-    badgedTabIds: state.badgedTabIds,
-  }));
-};
-
-// Memoized selector for workspace context
-export const useWorkspaceContext = () => {
-  return useAppStore((state: AppState) => ({
-    activeWorkspaceId: state.activeWorkspaceId,
-    activeTabId: state.activeTabId,
-    activePaneId: state.activePaneId,
-  }));
-};
+// UI primitives
+export const useIsSettingsOpen = () => useAppStore((s: AppState) => s.isSettingsOpen);
+export const useIsWorkspaceSwitcherOpen = () => useAppStore((s: AppState) => s.isWorkspaceSwitcherOpen);
+export const useSearchPaneId = () => useAppStore((s: AppState) => s.searchPaneId);
+export const useBadgedTabIds = () => useAppStore((s: AppState) => s.badgedTabIds);
