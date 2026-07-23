@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { useAppStore } from '../lib/store';
 
 export default function TabBar() {
-  const { tabs, activeTabId, addTab, closeTab, setActiveTab, updateTabTitle, closePane, splitPane, badgedTabIds } = useAppStore();
+  const { tabs, activeTabId, addTab, closeTab, setActiveTab, updateTabTitle, closePane, splitPane, badgedTabIds, reorderTabs } = useAppStore();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
 
   // Global keyboard shortcuts for tabs
   useEffect(() => {
@@ -39,24 +40,48 @@ export default function TabBar() {
   }, [tabs, activeTabId, addTab, closeTab, setActiveTab]);
 
   return (
-    <div className="h-9 w-full bg-[var(--bg-surface-1)] border-b border-[var(--border-highlight)] flex items-center shrink-0 px-2 select-none overflow-x-auto no-scrollbar">
+    <div className="h-9 w-full bg-[var(--bg-surface-1)] border-b border-[var(--border-color)] flex items-center shrink-0 px-2 select-none overflow-x-auto no-scrollbar">
       <div className="flex items-center h-full gap-1 w-full min-w-0">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const hasBadge = badgedTabIds.has(tab.id);
+          const isDragged = draggedTabId === tab.id;
+          
           return (
             <div
               key={tab.id}
+              draggable
+              onDragStart={(e) => {
+                setDraggedTabId(tab.id);
+                e.dataTransfer.effectAllowed = 'move';
+              }}
+              onDragOver={(e) => {
+                if (draggedTabId && draggedTabId !== tab.id) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (draggedTabId && draggedTabId !== tab.id) {
+                  reorderTabs(draggedTabId, tab.id);
+                  setDraggedTabId(null);
+                }
+              }}
+              onDragEnd={() => setDraggedTabId(null)}
               onClick={() => setActiveTab(tab.id)}
               onAuxClick={(e) => {
                 if (e.button === 1) closeTab(tab.id); // Middle click
               }}
               onDoubleClick={() => setEditingId(tab.id)}
-              className={`group flex items-center h-[28px] max-w-[200px] min-w-[60px] flex-1 shrink rounded-md px-3 cursor-pointer text-sm transition-colors border border-transparent ${
+              className={`group flex items-center h-[28px] max-w-[200px] min-w-[60px] flex-1 shrink rounded-md px-3 cursor-move text-sm transition-all border border-transparent ${
+                isDragged ? 'opacity-50 scale-95' : 'opacity-100'
+              } ${
                 isActive
                   ? 'bg-[var(--bg-base)] text-[var(--text-primary)] shadow-sm border-[var(--border-color)]'
                   : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-primary)]'
               }`}
+              data-context-type="tab"
             >
               <div className="flex-1 truncate mr-2">
                 {editingId === tab.id ? (
@@ -114,22 +139,22 @@ export default function TabBar() {
         </button>
       </div>
 
-      <div className="flex items-center px-2 border-l border-[var(--border-highlight)]">
+      <div className="flex items-center px-2 border-l border-[var(--border-color)]">
         <button 
           onClick={() => useAppStore.getState().toggleWorkspaceSwitcher()}
-          className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[var(--border-highlight)] transition-colors group mr-1"
+          className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-3)] transition-colors group mr-1"
           title="Workspaces (Ctrl+K)"
         >
-          <svg className="w-4 h-4 text-[var(--text-muted)] group-hover:text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--text-primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
           </svg>
         </button>
         <button 
           onClick={() => useAppStore.getState().toggleSettings()}
-          className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[var(--border-highlight)] transition-colors group"
+          className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-3)] transition-colors group"
           title="Settings"
         >
-          <svg className="w-4 h-4 text-[var(--text-muted)] group-hover:text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--text-primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>

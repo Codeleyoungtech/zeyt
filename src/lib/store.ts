@@ -39,6 +39,7 @@ interface AppState {
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
   updateTabTitle: (id: string, title: string) => void;
+  reorderTabs: (sourceId: string, targetId: string) => void;
 
   // Pane actions
   setActivePane: (paneId: string) => void;
@@ -173,6 +174,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateTabTitle: (id: string, title: string) => set((state) => ({
     tabs: state.tabs.map(t => t.id === id ? { ...t, title } : t)
   })),
+
+  reorderTabs: (sourceId: string, targetId: string) => set((state) => {
+    const sourceIdx = state.tabs.findIndex(t => t.id === sourceId);
+    const targetIdx = state.tabs.findIndex(t => t.id === targetId);
+    if (sourceIdx === -1 || targetIdx === -1) return state;
+    
+    const newTabs = [...state.tabs];
+    const [removed] = newTabs.splice(sourceIdx, 1);
+    newTabs.splice(targetIdx, 0, removed);
+    
+    return { tabs: newTabs };
+  }),
 
   // ── Pane actions ─────────────────────────────────────────
   setActivePane: (paneId: string) => set((state) => {

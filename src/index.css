@@ -175,3 +175,23 @@ body,
 .custom-scrollbar:hover {
   scrollbar-color: var(--text-dark) transparent;
 }
+
+/* ========== Cursor Glow System ========== */
+.xterm-cursor {
+  animation: blink-smooth 1s infinite;
+}
+
+/* Block cursor glow */
+.xterm-cursor:not(.xterm-cursor-thin):not(.xterm-cursor-underline) {
+  box-shadow: 0 0 8px var(--brand), inset 0 0 4px rgba(0, 0, 0, 0.3) !important;
+}
+
+/* Bar cursor glow */
+.xterm-cursor-thin {
+  box-shadow: -2px 0 8px var(--brand), 2px 0 8px var(--brand) !important;
+}
+
+/* Underline cursor glow */
+.xterm-cursor-underline {
+  box-shadow: 0 2px 8px var(--brand), 0 -2px 8px var(--brand) !important;
+}
