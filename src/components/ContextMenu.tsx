@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useAppStore } from "../lib/store";
+import { invoke } from "@tauri-apps/api/core";
 
 interface MenuItem {
   id: string;
@@ -71,11 +72,30 @@ const ContextMenu: React.FC = () => {
           },
           { id: "divider2", divider: true },
           {
+            id: "split-with",
+            label: "Split with Current Tab",
+            handler: () => {
+              if (activeTabId) {
+                // Activate the tab then split its active pane vertically
+                const state = useAppStore.getState();
+                state.setActiveTab(activeTabId);
+                state.splitPane('vertical');
+              }
+            },
+          },
+          {
             id: "move-window",
             label: "Move to New Window",
             handler: () => {
-              // TODO: implement move to new window (requires multi-window support)
-              console.log("Move to new window - multi-window support coming soon");
+              if (!activeTabId) return;
+              const state = useAppStore.getState();
+              const tab = state.tabs.find((t) => t.id === activeTabId);
+              if (!tab) return;
+              try {
+                invoke('new_window', { tab_json: JSON.stringify(tab) }).catch(console.error);
+              } catch (e) {
+                console.error('Failed to create new window:', e);
+              }
             },
           },
         ];

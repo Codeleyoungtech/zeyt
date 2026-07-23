@@ -51,7 +51,24 @@ pub fn run() {
             history::clear_history,
             get_cli_args,
             get_initial_cwd,
+            new_window,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[tauri::command]
+fn new_window(app: tauri::AppHandle, tab_json: String) -> Result<(), String> {
+   use uuid::Uuid;
+   let label = format!("zeyt-{}", Uuid::new_v4());
+   let url = tauri::WindowUrl::App("index.html".into());
+   let builder = tauri::WindowBuilder::new(&app, label.clone(), url)
+       .title("Zeyt")
+       .inner_size(1200.0, 800.0);
+   let window = builder.build().map_err(|e| e.to_string())?;
+   // Emit the tab restore event to the new window
+   window
+       .emit("restore-tab", tab_json)
+       .map_err(|e| e.to_string())?;
+   Ok(())
 }
