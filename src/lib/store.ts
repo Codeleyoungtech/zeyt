@@ -23,7 +23,7 @@ export interface Workspace {
   favorite?: boolean;
 }
 
-interface AppState {
+export interface AppState {
   tabs: Tab[];
   activeTabId: string | null;
   activePaneId: string | null;
@@ -67,6 +67,12 @@ interface AppState {
   // Badges
   addTabBadge: (tabId: string) => void;
   clearTabBadge: (tabId: string) => void;
+
+  // Advanced Tab Actions
+  duplicateTab: (tabId: string) => void;
+  moveTabToNewWindow?: (tabId: string) => void;
+  closeOtherTabs: (tabId: string) => void;
+  closeTabsToRight: (tabId: string) => void;
 }
 
 const generateId = () => `id-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -508,6 +514,49 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newBadges = new Set(state.badgedTabIds);
     newBadges.delete(tabId);
     return { badgedTabIds: newBadges };
+  }),
+
+  // Advanced tab actions
+  duplicateTab: (tabId: string) => set((state) => {
+    const sourceTab = state.tabs.find((t) => t.id === tabId);
+    if (!sourceTab) return state;
+
+    const newTabId = generateId();
+    const newPaneId = generateId();
+
+    const deepCopyNode = (node: PaneNode): PaneNode => {
+      if (node.type === 'leaf') {
+        return { ...node, id: generateId() };
+      }
+      return {
+        ...node,
+        id: generateId(),
+        first: deepCopyNode(node.first),
+        second: deepCopyNode(node.second),
+      };
+    };
+
+    const newTab: Tab = {
+      id: newTabId,
+      title: `${sourceTab.title} (copy)`,
+      root: deepCopyNode(sourceTab.root),
+      activePaneId: newPaneId,
+    };
+
+    return { tabs: [...state.tabs, newTab], activeTabId: newTabId, activePaneId: newPaneId };
+  }),
+
+  closeOtherTabs: (tabId: string) => set((state) => {
+    const tab = state.tabs.find((t) => t.id === tabId);
+    if (!tab) return state;
+    return { tabs: [tab], activeTabId: tabId, activePaneId: tab.activePaneId };
+  }),
+
+  closeTabsToRight: (tabId: string) => set((state) => {
+    const index = state.tabs.findIndex((t) => t.id === tabId);
+    if (index === -1) return state;
+    const newTabs = state.tabs.slice(0, index + 1);
+    return { tabs: newTabs, activeTabId: tabId };
   }),
 }));
 

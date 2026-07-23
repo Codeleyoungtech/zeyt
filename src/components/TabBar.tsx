@@ -1,8 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useAppStore } from '../lib/store';
+import { useTabs, useUIState, useWorkspaceContext } from '../lib/selectors';
 
 export default function TabBar() {
-  const { tabs, activeTabId, addTab, closeTab, setActiveTab, updateTabTitle, closePane, splitPane, badgedTabIds, reorderTabs } = useAppStore();
+  const tabs = useTabs();
+  const { badgedTabIds } = useUIState();
+  const { activeTabId } = useWorkspaceContext();
+  const { addTab, closeTab, setActiveTab, updateTabTitle, closePane, splitPane, reorderTabs } = useAppStore();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
 

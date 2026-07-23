@@ -24,13 +24,6 @@ opt-level = "z"
 panic = "abort"
 strip = true
 
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = "z"
-panic = "abort"
-strip = true
-
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"

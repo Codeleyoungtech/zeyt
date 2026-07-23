@@ -26,7 +26,7 @@ const ContextMenu: React.FC = () => {
     type: null,
   });
   const menuRef = useRef<HTMLDivElement>(null);
-  const { closePane, activePaneId, closeTab, activeTabId } = useAppStore();
+  const { closePane, activePaneId, closeTab, activeTabId, duplicateTab, closeOtherTabs, closeTabsToRight } = useAppStore();
 
   useEffect(() => {
     const handleContextMenu = (e: MouseEvent) => {
@@ -41,18 +41,41 @@ const ContextMenu: React.FC = () => {
         type = "tab";
         items = [
           {
+            id: "duplicate",
+            label: "Duplicate Tab",
+            handler: () => {
+              if (activeTabId) duplicateTab(activeTabId);
+            },
+          },
+          { id: "divider1", divider: true },
+          {
             id: "close-tab",
             label: "Close Tab",
             handler: () => {
               if (activeTabId) closeTab(activeTabId);
             },
           },
-          { id: "divider1", divider: true },
+          {
+            id: "close-others",
+            label: "Close Other Tabs",
+            handler: () => {
+              if (activeTabId) closeOtherTabs(activeTabId);
+            },
+          },
           {
             id: "close-right",
             label: "Close Tabs to the Right",
             handler: () => {
-              // TODO: implement close tabs to right
+              if (activeTabId) closeTabsToRight(activeTabId);
+            },
+          },
+          { id: "divider2", divider: true },
+          {
+            id: "move-window",
+            label: "Move to New Window",
+            handler: () => {
+              // TODO: implement move to new window (requires multi-window support)
+              console.log("Move to new window - multi-window support coming soon");
             },
           },
         ];
@@ -141,7 +164,7 @@ const ContextMenu: React.FC = () => {
 
     window.addEventListener("contextmenu", handleContextMenu);
     return () => window.removeEventListener("contextmenu", handleContextMenu);
-  }, [activePaneId, activeTabId, closePane, closeTab]);
+  }, [activePaneId, activeTabId, closePane, closeTab, duplicateTab, closeOtherTabs, closeTabsToRight]);
 
   // Close menu on click outside
   useEffect(() => {

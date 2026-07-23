@@ -6,6 +6,7 @@ import CommandPalette from "./components/CommandPalette";
 import ContextMenu from "./components/ContextMenu";
 import WorkspaceSidebar from "./components/WorkspaceSwitcher";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { useAppStore, PaneNode } from "./lib/store";
 import { useEffect } from "react";
 import { TerminalRegistry } from "./lib/TerminalRegistry";
@@ -22,7 +23,7 @@ function getLuminance(hex: string) {
 
 export default function App() {
   const appWindow = getCurrentWindow();
-  const { tabs, workspaces, activeTabId, addTab, loadSettings, loadWorkspaces, toggleWorkspaceSwitcher, toggleSettings, settings } = useAppStore();
+  const { tabs, workspaces, activeTabId, addTab, loadSettings, loadWorkspaces, toggleWorkspaceSwitcher, toggleSettings, settings, updatePaneCwd } = useAppStore();
 
   const handleResize = (direction: any) => (e: React.PointerEvent) => {
     e.preventDefault();
@@ -30,13 +31,28 @@ export default function App() {
     appWindow.startResizeDragging(direction);
   };
 
-  // Initialize
+  // Initialize & Load CLI arguments
   useEffect(() => {
     loadSettings();
     loadWorkspaces();
     ensureNotificationPermission();
     setupNotificationFocusListener();
-  }, [loadSettings, loadWorkspaces]);
+
+    // Load initial working directory from CLI arguments
+    (async () => {
+      try {
+        const cwd = await invoke<string>("get_initial_cwd");
+        if (cwd && cwd !== "." && activeTabId && tabs.length > 0) {
+          const activeTab = tabs.find((t) => t.id === activeTabId);
+          if (activeTab) {
+            updatePaneCwd(activeTab.activePaneId, cwd);
+          }
+        }
+      } catch (error) {
+        console.warn("Could not get initial working directory:", error);
+      }
+    })();
+  }, [loadSettings, loadWorkspaces, activeTabId, tabs, updatePaneCwd]);
 
   // Global Keybindings
   useEffect(() => {

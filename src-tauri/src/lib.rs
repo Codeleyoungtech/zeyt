@@ -1,12 +1,29 @@
 mod pty;
 mod settings;
 mod workspaces;
+mod history;
 
 #[tauri::command]
 fn get_cli_args() -> Vec<String> {
     std::env::args().collect()
 }
-mod history;
+
+#[tauri::command]
+fn get_initial_cwd() -> String {
+    let args: Vec<String> = std::env::args().collect();
+    // Check if a path argument is provided (skip program name and known flags)
+    for arg in args.iter().skip(1) {
+        if !arg.starts_with('-') {
+            // Argument is a path, not a flag
+            return arg.clone();
+        }
+    }
+    // Default to current working directory
+    std::env::current_dir()
+        .ok()
+        .and_then(|p| p.to_str().map(|s| s.to_string()))
+        .unwrap_or_else(|| String::from("."))
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -33,6 +50,7 @@ pub fn run() {
             history::get_suggestions,
             history::clear_history,
             get_cli_args,
+            get_initial_cwd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
