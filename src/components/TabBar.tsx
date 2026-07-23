@@ -54,11 +54,6 @@ export default function TabBar() {
           return (
             <div
               key={tab.id}
-              draggable
-              onDragStart={(e) => {
-                setDraggedTabId(tab.id);
-                e.dataTransfer.effectAllowed = 'move';
-              }}
               onDragOver={(e) => {
                 if (draggedTabId && draggedTabId !== tab.id) {
                   e.preventDefault();
@@ -72,13 +67,12 @@ export default function TabBar() {
                   setDraggedTabId(null);
                 }
               }}
-              onDragEnd={() => setDraggedTabId(null)}
               onClick={() => setActiveTab(tab.id)}
               onAuxClick={(e) => {
                 if (e.button === 1) closeTab(tab.id); // Middle click
               }}
               onDoubleClick={() => setEditingId(tab.id)}
-              className={`group flex items-center h-[28px] max-w-[200px] min-w-[60px] flex-1 shrink rounded-md px-3 cursor-move text-sm transition-all border border-transparent ${
+              className={`group flex items-center h-[28px] max-w-[200px] min-w-[60px] flex-1 shrink rounded-md px-3 text-sm transition-all border border-transparent ${
                 isDragged ? 'opacity-50 scale-95' : 'opacity-100'
               } ${
                 isActive
@@ -87,6 +81,22 @@ export default function TabBar() {
               }`}
               data-context-type="tab"
             >
+              {/* Drag handle - limits draggable area to avoid cursor flicker */}
+              <div
+                draggable
+                onDragStart={(e) => {
+                  setDraggedTabId(tab.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragEnd={() => setDraggedTabId(null)}
+                className="w-4 h-4 mr-2 flex items-center justify-center cursor-grab"
+                title="Drag to reorder"
+              >
+                <svg className="w-3 h-3 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M10 6h4M10 12h4M10 18h4" />
+                </svg>
+              </div>
+
               <div className="flex-1 truncate mr-2">
                 {editingId === tab.id ? (
                   <input
@@ -121,6 +131,7 @@ export default function TabBar() {
                 className={`w-5 h-5 flex items-center justify-center rounded hover:bg-[var(--border-focus)] transition-colors ${
                   isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 }`}
+                style={{ cursor: 'pointer' }}
               >
                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="18" y1="6" x2="6" y2="18"></line>

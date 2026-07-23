@@ -27,7 +27,14 @@ const ContextMenu: React.FC = () => {
     type: null,
   });
   const menuRef = useRef<HTMLDivElement>(null);
-  const { closePane, activePaneId, closeTab, activeTabId, duplicateTab, closeOtherTabs, closeTabsToRight } = useAppStore();
+  // Select only the primitives this component needs to avoid re-render storms
+  const closePane = useAppStore((s) => s.closePane);
+  const activePaneId = useAppStore((s) => s.activePaneId);
+  const closeTab = useAppStore((s) => s.closeTab);
+  const activeTabId = useAppStore((s) => s.activeTabId);
+  const duplicateTab = useAppStore((s) => s.duplicateTab);
+  const closeOtherTabs = useAppStore((s) => s.closeOtherTabs);
+  const closeTabsToRight = useAppStore((s) => s.closeTabsToRight);
 
   useEffect(() => {
     const handleContextMenu = (e: MouseEvent) => {
