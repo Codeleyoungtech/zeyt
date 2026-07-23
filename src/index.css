@@ -195,3 +195,27 @@ body,
 .xterm-cursor-underline {
   box-shadow: 0 2px 8px var(--brand), 0 -2px 8px var(--brand) !important;
 }
+
+/* Command block divider (MVP) */
+.command-block-divider {
+  width: 100%;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(255,255,255,0.03);
+  border-bottom: 1px solid rgba(0,0,0,0.04);
+}
+
+/* Exit badge */
+.command-exit-badge {
+  display: inline-block;
+  margin: 6px 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(0,0,0,0.5);
+  color: var(--text-primary);
+  font-size: 12px;
+  border: 1px solid rgba(255,255,255,0.03);
+}
+

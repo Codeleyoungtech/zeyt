@@ -320,6 +320,17 @@ export const TerminalRegistry = {
                 cwd: instance.cwd || ".",
                 command: cmd,
               }).catch(console.error);
+
+              // MVP: append a command block divider to visually separate command output
+              try {
+                const divider = document.createElement('div');
+                divider.className = 'command-block-divider';
+                const time = new Date().toLocaleTimeString();
+                divider.textContent = `── ${time} ──`;
+                instance.domElement.appendChild(divider);
+              } catch (e) {
+                // ignore DOM failures
+              }
             }
           }
           // Clear suggestion
@@ -468,6 +479,16 @@ export const TerminalRegistry = {
                   `A long-running process exited after ${runtimeSecs}s.`,
                 );
               }
+            }
+
+            // Append a small exit badge near the last divider (MVP)
+            try {
+              const badge = document.createElement('div');
+              badge.className = 'command-exit-badge';
+              badge.textContent = `Exited — ${runtimeSecs}s`;
+              instance.domElement.appendChild(badge);
+            } catch (e) {
+              // ignore DOM failures
             }
           },
         );
