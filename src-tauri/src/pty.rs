@@ -14,6 +14,7 @@ struct PtySession {
     child: Box<dyn Child + Send + Sync>,
     spawned_at: Instant,
     initial_cwd: String,
+    cwd_file: Option<String>,
 }
 
 static PTY_REGISTRY: LazyLock<Mutex<HashMap<String, PtySession>>> =
@@ -71,7 +72,38 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
         .take_writer()
         .map_err(|e| format!("Failed to take writer: {}", e))?;
 
-    // Inject prompt override on unix-like shells only
+    // Prepare a per-pty tracking file in the system temp dir to track CWD changes.
+    let cwd_file_path = std::env::temp_dir().join(format!("zeyt-{}.cwd", id));
+    let cwd_file_str = cwd_file_path.to_string_lossy().to_string();
+
+    // Write the initial cwd to the tracking file so it's immediately available
+    let _ = std::fs::write(&cwd_file_path, cwd.as_bytes());
+
+    // Inject prompt override and tracking code per-platform.
+    // Be conservative: only add tracking that is best-effort and does not crash the shell.
+    #[cfg(not(target_os = "windows"))]
+    {
+        // For bash/zsh: try to update PROMPT_COMMAND (bash) or precmd (zsh) to write cwd
+        let inject = format!(
+            "export ZEYT_CWD_TRACK_FILE=\"{}\"\n\n\n# Try to keep existing PROMPT_COMMAND and append our tracker for bash\nif [ -n \"$BASH_VERSION\" ]; then\n  if [ -z \"$PROMPT_COMMAND\" ]; then\n    PROMPT_COMMAND=\"pwd > \"$ZEYT_CWD_TRACK_FILE\"\"\n  else\n    PROMPT_COMMAND=\"pwd > \"$ZEYT_CWD_TRACK_FILE\"; $PROMPT_COMMAND\"\n  fi\nfi\n\n# For zsh, create a precmd hook\nif [ -n \"$ZSH_VERSION\" ]; then\n  function zeyt_pre_cmd() {{ pwd > \"$ZEYT_CWD_TRACK_FILE\"; }}\n  autoload -Uz add-zsh-hook 2>/dev/null || true\n  if command -v add-zsh-hook >/dev/null 2>&1; then\n    add-zsh-hook precmd zeyt_pre_cmd 2>/dev/null || true\n  else\n    precmd_functions+=(zeyt_pre_cmd) 2>/dev/null || true\n  fi\nfi\n",
+            cwd_file_str.replace("$", "\\$")
+        );
+        let _ = writer.write_all(inject.as_bytes());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        // For PowerShell we set an env var and attempt to set a global prompt function that writes cwd.
+        // This will be best-effort; if the user's profile already defines prompt, it may be overridden.
+        let escaped = cwd_file_str.replace("\\", "\\\\");
+        let inject = format!(
+            "$env:ZEYT_CWD_TRACK_FILE = '{}';\nfunction global:prompt {{\n  try {{ Set-Content -LiteralPath $env:ZEYT_CWD_TRACK_FILE -Value (Get-Location).Path -ErrorAction SilentlyContinue }} catch {{ }}\n  return \"PS> \"\n}}\n",
+            escaped
+        );
+        let _ = writer.write_all(inject.as_bytes());
+    }
+
+    // Optionally inject prompt style changes if requested (Unix only)
     if !cfg!(target_os = "windows") && prompt_style != "default" {
         let cmd = match prompt_style.as_str() {
             "minimal" => " export PS1='\\W ❯ '; export PROMPT='%1~ ❯ '; clear\r",
@@ -95,6 +127,7 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
                 child,
                 spawned_at: Instant::now(),
                 initial_cwd: cwd.clone(),
+                cwd_file: Some(cwd_file_str.clone()),
             },
         );
     }
@@ -131,10 +164,14 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
 
         // Ensure the PTY registry does not leak this session if it is still present.
         if let Ok(mut registry) = PTY_REGISTRY.lock() {
-            if registry.remove(&event_id).is_some() {
+            if let Some(mut sess) = registry.remove(&event_id) {
                 // best-effort: try to kill the child if it still exists
-                // (ignore errors; reporter already shut down)
-                // Note: child is dropped with the session removal.
+                let _ = sess.child.kill();
+                let _ = sess.child.wait();
+                // try to remove tracking file
+                if let Some(f) = sess.cwd_file {
+                    let _ = std::fs::remove_file(f);
+                }
             }
         }
     });
@@ -202,6 +239,11 @@ pub fn kill_pty(id: String) -> Result<(), String> {
     // Wait for the child to fully terminate to avoid zombies
     let _ = session.child.wait();
 
+    // Remove tracking file if present
+    if let Some(f) = session.cwd_file {
+        let _ = std::fs::remove_file(f);
+    }
+
     // master + writer are dropped here when session goes out of scope
 
     Ok(())
@@ -225,7 +267,17 @@ pub fn kill_all_ptys() {
 pub fn get_pty_cwd(id: String) -> Result<String, String> {
     let registry = PTY_REGISTRY.lock().map_err(|e| format!("Lock error: {}", e))?;
     if let Some(session) = registry.get(&id) {
-        // First, try Linux /proc approach
+        // First, try using the tracking file if present and readable
+        if let Some(ref fpath) = session.cwd_file {
+            if let Ok(s) = std::fs::read_to_string(fpath) {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return Ok(trimmed.to_string());
+                }
+            }
+        }
+
+        // Next, try Linux /proc approach
         if let Some(pid) = session.child.process_id() {
             #[cfg(target_os = "linux")]
             {

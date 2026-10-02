@@ -23,10 +23,35 @@ export default function Titlebar() {
     }
   };
 
+  const [shuttingDown, setShuttingDown] = useState(false);
+
+  const handleClose = async () => {
+    try {
+      setShuttingDown(true);
+      // Best-effort request backend to kill PTYs, but don't block longer than 1500ms
+      const killPromise = (async () => {
+        try {
+          // dynamic import of invoke to avoid bundling issues
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('kill_all_ptys_cmd');
+        } catch (e) {
+          // ignore
+        }
+      })();
+
+      await Promise.race([
+        killPromise,
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    } finally {
+      try { await appWindow.close(); } catch (e) { /* ignore */ }
+    }
+  };
+
   const MacControls = () => (
     <div className="flex gap-2.5 items-center group pl-2">
       <button
-        onClick={() => appWindow.close()}
+        onClick={() => handleClose()}
         className="w-3 h-3 rounded-full bg-[#ff5f56] flex items-center justify-center opacity-90 hover:opacity-100 transition-opacity"
       >
         <svg className="w-2 h-2 text-black opacity-0 group-hover:opacity-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -75,7 +100,7 @@ export default function Titlebar() {
         </svg>
       </button>
       <button
-        onClick={() => appWindow.close()}
+        onClick={() => handleClose()}
         className="w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[#e81123] hover:text-white transition-colors"
       >
         <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -117,6 +142,23 @@ export default function Titlebar() {
       </div>
 
       {!isMac && <WindowsControls />}
+
+      {shuttingDown && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center pointer-events-auto">
+          <div className="absolute inset-0 bg-black/50" />
+          <div className="relative z-70 bg-[var(--bg-surface-3)] border border-[var(--border-highlight)] rounded-lg p-6 w-[380px] text-center shadow-xl">
+            <div className="mb-3 text-[var(--text-primary)] font-medium">Closing Zeyt</div>
+            <div className="text-[var(--text-secondary)] text-sm mb-4">Cleaning up terminal processes — closing shortly.</div>
+            <div className="h-8 flex items-center justify-center">
+              <svg className="animate-spin w-6 h-6 text-[var(--brand)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" strokeOpacity="0.2" />
+                <path d="M22 12a10 10 0 0 1-10 10" />
+              </svg>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
