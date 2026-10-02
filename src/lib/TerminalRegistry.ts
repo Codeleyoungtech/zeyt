@@ -35,9 +35,14 @@ export interface TerminalInstance {
   paneId: string;
   cwd?: string;
   currentSuggestion?: string;
+  // Write buffering for PTY input
   writeBuffer: string[];
   writeBufferTimer: number | null;
   suggestionDebounceTimer: number | null;
+  // Output batching to avoid DOM thrash when backend emits bursts
+  outputBuffer: string;
+  outputFrameRequested: boolean;
+  decoder: TextDecoder;
 }
 
 const registry = new Map<string, TerminalInstance>();
@@ -132,6 +137,9 @@ export const TerminalRegistry = {
       writeBuffer: [],
       writeBufferTimer: null,
       suggestionDebounceTimer: null,
+      outputBuffer: '',
+      outputFrameRequested: false,
+      decoder: new TextDecoder(),
     };
     registry.set(paneId, instance);
 
@@ -479,7 +487,7 @@ export const TerminalRegistry = {
         // Only fetch suggestions if we are at the end of the line
         if (match && buffer.cursorX >= text.length) {
           const prefix = match[1];
-          if (prefix.length > 0) {
+          if (prefix.length > 1) {
             try {
               const suggestions = await getSuggestionCached(instance.cwd || ".", prefix);
               if (suggestions && suggestions.length > 0) {
@@ -516,11 +524,12 @@ export const TerminalRegistry = {
       if (suggestionDebounceTimer !== null) {
         clearTimeout(suggestionDebounceTimer);
       }
+      // Slightly increased debounce and require at least 2 characters to query suggestions
       suggestionDebounceTimer = window.setTimeout(() => {
         updateGhostText().catch(console.error);
         suggestionDebounceTimer = null;
         instance.suggestionDebounceTimer = null;
-      }, 150);
+      }, 200);
       instance.suggestionDebounceTimer = suggestionDebounceTimer;
     });
 
@@ -536,7 +545,29 @@ export const TerminalRegistry = {
         }
 
         instance.unlisten = await onPtyOutput(instance.ptyId, (bytes) => {
-          instance.terminal.write(bytes);
+          try {
+            // Decode bytes to string and batch writes to a single terminal.write per animation frame.
+            const chunk = instance.decoder.decode(bytes);
+            instance.outputBuffer += chunk;
+            if (!instance.outputFrameRequested) {
+              instance.outputFrameRequested = true;
+              requestAnimationFrame(() => {
+                try {
+                  if (instance.outputBuffer.length > 0) {
+                    instance.terminal.write(instance.outputBuffer);
+                  }
+                } catch (e) {
+                  console.error('Terminal write failed:', e);
+                } finally {
+                  instance.outputBuffer = '';
+                  instance.outputFrameRequested = false;
+                }
+              });
+            }
+          } catch (e) {
+            // Fallback to direct write if decoding fails
+            try { instance.terminal.write(bytes); } catch (e) { /* ignore */ }
+          }
         });
 
         // Listen for process exit — notify if watched and runtime exceeds threshold
@@ -596,7 +627,7 @@ export const TerminalRegistry = {
       } catch (e) {
         // ignore polling errors
       }
-    }, 5000);
+    }, 10000); // reduced poll frequency to 10s to lower IPC pressure
 
     return instance;
   },
