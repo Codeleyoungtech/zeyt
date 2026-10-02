@@ -6,6 +6,7 @@ import CommandPalette from "./components/CommandPalette";
 import ContextMenu from "./components/ContextMenu";
 import QuickTerminal from "./components/QuickTerminal";
 import WorkspaceSidebar from "./components/WorkspaceSwitcher";
+import GPUFallbackBanner from "./components/GPUFallbackBanner";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore, PaneNode } from "./lib/store";
@@ -69,6 +70,27 @@ export default function App() {
         console.warn("Could not get initial working directory:", error);
       }
     })();
+
+    // If opened with restore_tab param (from Move to New Window), rehydrate tab from sessionStorage
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('restore_tab')) {
+        const key = 'zeyt:restore_tab';
+        const tabJson = sessionStorage.getItem(key);
+        if (tabJson) {
+          try {
+            const tab = JSON.parse(tabJson);
+            // Import into store (add as a tab and set active)
+            useAppStore.getState().importTab(tab);
+            sessionStorage.removeItem(key);
+          } catch (e) {
+            console.error('Failed to parse restore tab JSON', e);
+          }
+        }
+      }
+    } catch (e) {
+      // ignore in non-browser env
+    }
   }, [loadSettings, loadWorkspaces, activeTabId, tabs, updatePaneCwd]);
 
   // Global Keybindings
@@ -152,6 +174,7 @@ export default function App() {
       <CommandPalette />
       <ContextMenu />
       <QuickTerminal />
+      <GPUFallbackBanner />
       {settings?.workspaceSwitcherMode !== 'sidebar' && <WorkspaceSidebar />}
       {/* Invisible resize handles */}
       <div className="absolute top-0 left-0 w-full h-2 cursor-n-resize z-50" onPointerDown={handleResize('North')} />

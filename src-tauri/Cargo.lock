@@ -5274,6 +5274,7 @@ dependencies = [
 name = "zeyt"
 version = "0.1.1"
 dependencies = [
+ "libc",
  "log",
  "portable-pty",
  "serde",

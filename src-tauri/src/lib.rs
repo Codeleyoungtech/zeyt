@@ -41,6 +41,8 @@ pub fn run() {
             pty::resize_pty,
             pty::kill_pty,
             pty::get_pty_cwd,
+            pty::kill_all_ptys_cmd,
+            pty::send_signal,
             settings::load_settings,
             settings::save_settings,
             workspaces::load_workspaces,
@@ -51,24 +53,22 @@ pub fn run() {
             history::clear_history,
             get_cli_args,
             get_initial_cwd,
-            new_window,
         ])
+        // Ensure active PTYs are killed when the main window is closed to avoid orphaned processes.
+        .on_window_event(|_window, event| {
+            use tauri::WindowEvent;
+            match event {
+                WindowEvent::CloseRequested { .. } => {
+                    // Best-effort background cleanup of PTYs when window close is requested.
+                    // Do not block the close (prevent_close) — allow the OS/window manager to proceed.
+                    // This avoids hangs on shutdown if cleanup stalls.
+                    std::thread::spawn(|| {
+                        pty::kill_all_ptys();
+                    });
+                }
+                _ => {}
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-#[tauri::command]
-fn new_window(app: tauri::AppHandle, tab_json: String) -> Result<(), String> {
-   use uuid::Uuid;
-   let label = format!("zeyt-{}", Uuid::new_v4());
-   let url = tauri::WindowUrl::App("index.html".into());
-   let builder = tauri::WindowBuilder::new(&app, label.clone(), url)
-       .title("Zeyt")
-       .inner_size(1200.0, 800.0);
-   let window = builder.build().map_err(|e| e.to_string())?;
-   // Emit the tab restore event to the new window
-   window
-       .emit("restore-tab", tab_json)
-       .map_err(|e| e.to_string())?;
-   Ok(())
 }

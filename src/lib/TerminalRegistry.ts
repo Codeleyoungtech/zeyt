@@ -42,6 +42,10 @@ export interface TerminalInstance {
 
 const registry = new Map<string, TerminalInstance>();
 
+// Global WebGL context tracking to avoid exceeding browser limits (and causing context loss)
+let activeWebGLContexts = 0;
+const MAX_WEBGL_CONTEXTS = 1; // conservative default for old integrated GPUs
+
 export const TerminalRegistry = {
   get: (paneId: string) => registry.get(paneId),
 
@@ -131,21 +135,87 @@ export const TerminalRegistry = {
     };
     registry.set(paneId, instance);
 
-    // Try to load WebGL addon for GPU-accelerated rendering (5-45x faster)
+    // Try to load WebGL addon for GPU-accelerated rendering (if enabled in settings)
     requestAnimationFrame(() => {
-      if (!instance.disposed) {
+      if (instance.disposed) return;
+
+      // Respect user setting to disable WebGL if present
+      const settings = useAppStore.getState().settings;
+      if (!settings.useWebGL) {
+        console.log('WebGL disabled in settings; using DOM renderer for pane:', paneId);
+        return;
+      }
+
+      // Only allow WebGL on the active tab to avoid creating many contexts
+      const activeTab = useAppStore.getState().activeTabId;
+      if (tabId !== activeTab) {
+        console.log('Skipping WebGL for background tab:', tabId, paneId);
+        return;
+      }
+
+      // Enforce global cap
+      if (activeWebGLContexts >= MAX_WEBGL_CONTEXTS) {
+        console.warn('Global WebGL context cap reached; skipping WebGL for pane:', paneId);
+        return;
+      }
+
+      // Quick capability test: attempt to create a small WebGL context
+      const canCreateWebGL = (() => {
         try {
-          const webglAddon = new WebglAddon();
-          terminal.loadAddon(webglAddon);
-          instance.webglAddon = webglAddon;
-          console.log("WebGL renderer enabled for pane:", paneId);
-        } catch (err) {
-          console.warn(
-            "WebGL rendering unavailable (fallback to DOM):",
-            err,
-          );
-          // Fallback to DOM renderer is automatic
+          const canvas = document.createElement('canvas');
+          canvas.width = 1;
+          canvas.height = 1;
+          const gl = (canvas.getContext('webgl2') as WebGL2RenderingContext) || (canvas.getContext('webgl') as WebGLRenderingContext);
+          if (!gl) return false;
+          // Optionally check for obvious software renderers (some Linux setups)
+          try {
+            const renderer = (gl.getParameter as any)(gl.RENDERER);
+            if (renderer && typeof renderer === 'string' && /llvmpipe|software/i.test(renderer)) {
+              return false;
+            }
+          } catch (e) {
+            // ignore renderer probe failures
+          }
+          return true;
+        } catch (e) {
+          return false;
         }
+      })();
+
+      if (!canCreateWebGL) {
+        console.warn('WebGL context creation failed — falling back to DOM renderer for pane:', paneId);
+        // Automatically disable WebGL globally to avoid repeated attempts and flicker
+        try {
+          useAppStore.getState().updateSettings({ useWebGL: false });
+        } catch (e) {
+          // ignore
+        }
+        return;
+      }
+
+      try {
+        const webglAddon = new WebglAddon();
+        terminal.loadAddon(webglAddon);
+        instance.webglAddon = webglAddon;
+        activeWebGLContexts++;
+        console.log("WebGL renderer enabled for pane:", paneId);
+
+        // Monitor context loss on the terminal's canvas if possible
+        try {
+          const canvas = terminal.element?.querySelector('canvas');
+          if (canvas) {
+            canvas.addEventListener('webglcontextlost', () => {
+              console.warn('webglcontextlost event received for pane:', paneId);
+              try { useAppStore.getState().updateSettings({ useWebGL: false }); } catch (e) {}
+            });
+          }
+        } catch (e) {}
+      } catch (err) {
+        console.warn(
+          "WebGL rendering unavailable (fallback to DOM):",
+          err,
+        );
+        // Fallback to DOM renderer is automatic
       }
     });
 
@@ -209,6 +279,14 @@ export const TerminalRegistry = {
               terminal.clearSelection();
             }
             return false; // prevent default, don't send interrupt
+          } else {
+            // No selection: send a SIGINT to the backend PTY (best-effort)
+            if (event.type === "keydown") {
+              if (instance.ptyId) {
+                invoke('send_signal', { id: instance.ptyId, sig: 'SIGINT' }).catch((err) => console.error('Failed to send SIGINT:', err));
+              }
+            }
+            return false; // prevent default browser behavior
           }
         }
       }
@@ -537,14 +615,25 @@ export const TerminalRegistry = {
       if (instance.unlisten) instance.unlisten();
       if (instance.unlistenExit) instance.unlistenExit();
       if (instance.ptyId) killPty(instance.ptyId).catch(() => {});
+
+      // Dispose WebGL addon and decrement global count
+      if (instance.webglAddon) {
+        try {
+          (instance.webglAddon as any).dispose?.();
+        } catch (e) {}
+        instance.webglAddon = undefined;
+        if (activeWebGLContexts > 0) activeWebGLContexts--;
+      }
+
       instance.terminal.dispose();
-      instance.domElement.remove();
+      try { instance.domElement.remove(); } catch (e) {}
       registry.delete(paneId);
     }
   },
 
   destroyAllExcept: (activePaneIds: Set<string>) => {
-    for (const paneId of registry.keys()) {
+    // Snapshot keys to avoid mutation-while-iterating issues when destroying entries
+    for (const paneId of Array.from(registry.keys())) {
       if (!activePaneIds.has(paneId)) {
         TerminalRegistry.destroy(paneId);
       }
@@ -554,13 +643,48 @@ export const TerminalRegistry = {
   updateSettings: (settings: Settings) => {
     const themeColors =
       themes[settings.themeId]?.colors || themes["default"].colors;
+
+    // Update basic terminal options
     for (const instance of registry.values()) {
       instance.terminal.options.fontFamily = settings.fontFamily;
       instance.terminal.options.fontSize = settings.fontSize;
       instance.terminal.options.cursorStyle = settings.cursorStyle;
       instance.terminal.options.cursorBlink = settings.cursorBlink;
       instance.terminal.options.theme = { ...themeColors };
-      // Note: Fit will be called by resize observers in the views
+
+      // Handle WebGL enable/disable at runtime
+      try {
+        if (!settings.useWebGL) {
+          if (instance.webglAddon) {
+            try {
+              (instance.webglAddon as any).dispose?.();
+            } catch (e) {
+              // ignore
+            }
+            instance.webglAddon = undefined;
+            if (activeWebGLContexts > 0) activeWebGLContexts--;
+            console.log('Disabled WebGL renderer for pane:', instance.paneId);
+          }
+        } else {
+          // Try to enable for instances that don't have it yet — but only on active tab and within cap
+          const activeTab = useAppStore.getState().activeTabId;
+          if (!instance.webglAddon && instance.tabId === activeTab && activeWebGLContexts < MAX_WEBGL_CONTEXTS) {
+            try {
+              const webglAddon = new WebglAddon();
+              instance.terminal.loadAddon(webglAddon);
+              instance.webglAddon = webglAddon;
+              activeWebGLContexts++;
+              console.log('Enabled WebGL renderer for pane:', instance.paneId);
+            } catch (e) {
+              console.warn('Failed to enable WebGL at runtime for pane:', instance.paneId, e);
+              // disable global setting to prevent repeated attempts
+              useAppStore.getState().updateSettings({ useWebGL: false });
+            }
+          }
+        }
+      } catch (e) {
+        // swallow runtime toggling errors
+      }
     }
   },
 

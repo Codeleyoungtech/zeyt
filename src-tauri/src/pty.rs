@@ -13,6 +13,7 @@ struct PtySession {
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
     spawned_at: Instant,
+    initial_cwd: String,
 }
 
 static PTY_REGISTRY: LazyLock<Mutex<HashMap<String, PtySession>>> =
@@ -20,13 +21,19 @@ static PTY_REGISTRY: LazyLock<Mutex<HashMap<String, PtySession>>> =
 
 /// Spawns a new PTY session and returns its UUID.
 ///
-/// The shell is determined from $SHELL, falling back to /bin/bash.
-/// A background thread reads output and emits `pty-output-{id}` events with `Vec<u8>` payloads.
+/// Tries to choose a sensible shell per-platform. Emits `pty-output-{id}` events with `Vec<u8>` payloads.
 #[tauri::command]
 pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Result<String, String> {
     let id = Uuid::new_v4().to_string();
 
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+    // Platform-aware default shell selection
+    let shell = if cfg!(target_os = "windows") {
+        std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
+    } else if cfg!(target_os = "macos") {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+    };
 
     let pty_system = native_pty_system();
 
@@ -46,8 +53,6 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
-
-
     let child = pair
         .slave
         .spawn_command(cmd)
@@ -66,8 +71,8 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
         .take_writer()
         .map_err(|e| format!("Failed to take writer: {}", e))?;
 
-    // Inject prompt override if requested
-    if prompt_style != "default" {
+    // Inject prompt override on unix-like shells only
+    if !cfg!(target_os = "windows") && prompt_style != "default" {
         let cmd = match prompt_style.as_str() {
             "minimal" => " export PS1='\\W ❯ '; export PROMPT='%1~ ❯ '; clear\r",
             "path" => " export PS1='\\w ❯ '; export PROMPT='%~ ❯ '; clear\r",
@@ -89,13 +94,18 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
                 writer,
                 child,
                 spawned_at: Instant::now(),
+                initial_cwd: cwd.clone(),
             },
         );
     }
 
-    // Spawn reader thread that emits output events
+    // Clone app handle for the reader thread so it's owned by the thread
+    let thread_app = app.clone();
     let event_id = id.clone();
     let spawn_instant = Instant::now();
+
+    // Spawn reader thread that emits output events. This thread will attempt to clean up the
+    // registry entry if it detects EOF or an emit failure to avoid leaking sessions.
     std::thread::spawn(move || {
         let mut buf = [0u8; 65536];
         loop {
@@ -104,17 +114,29 @@ pub fn spawn_pty(app: tauri::AppHandle, cwd: String, prompt_style: String) -> Re
                 Ok(n) => {
                     let data = buf[..n].to_vec();
                     let event_name = format!("pty-output-{}", event_id);
-                    if app.emit(&event_name, data).is_err() {
+                    if thread_app.emit(&event_name, data).is_err() {
+                        // If emitting to the frontend fails (app may be shutting down), stop the loop
                         break;
                     }
                 }
                 Err(_) => break,
             }
         }
-        // Process exited — emit exit event with runtime in seconds
+
+        // Process exited or reader failed — emit exit event with runtime in seconds.
+        // If emit fails, continue; we still attempt to tidy registry.
         let runtime_secs = spawn_instant.elapsed().as_secs();
         let exit_event = format!("pty-exited-{}", event_id);
-        let _ = app.emit(&exit_event, runtime_secs);
+        let _ = thread_app.emit(&exit_event, runtime_secs);
+
+        // Ensure the PTY registry does not leak this session if it is still present.
+        if let Ok(mut registry) = PTY_REGISTRY.lock() {
+            if registry.remove(&event_id).is_some() {
+                // best-effort: try to kill the child if it still exists
+                // (ignore errors; reporter already shut down)
+                // Note: child is dropped with the session removal.
+            }
+        }
     });
 
     Ok(id)
@@ -185,11 +207,25 @@ pub fn kill_pty(id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Gets the current working directory of the PTY session by inspecting /proc/{pid}/cwd
+/// Attempts to kill all active PTY sessions. Useful when the application is closing.
+pub fn kill_all_ptys() {
+    if let Ok(mut registry) = PTY_REGISTRY.lock() {
+        // Drain the registry and attempt best-effort kills
+        let sessions: Vec<(String, PtySession)> = registry.drain().collect();
+        drop(registry);
+        for (_id, mut sess) in sessions {
+            let _ = sess.child.kill();
+            let _ = sess.child.wait();
+        }
+    }
+}
+
+/// Gets the current working directory of the PTY session by inspecting /proc/{pid}/cwd or using best-effort fallsbacks
 #[tauri::command]
 pub fn get_pty_cwd(id: String) -> Result<String, String> {
     let registry = PTY_REGISTRY.lock().map_err(|e| format!("Lock error: {}", e))?;
     if let Some(session) = registry.get(&id) {
+        // First, try Linux /proc approach
         if let Some(pid) = session.child.process_id() {
             #[cfg(target_os = "linux")]
             {
@@ -197,7 +233,72 @@ pub fn get_pty_cwd(id: String) -> Result<String, String> {
                     return Ok(cwd.to_string_lossy().to_string());
                 }
             }
+
+            // macOS: fall back to lsof -p <pid> and parse the cwd line (best-effort)
+            #[cfg(target_os = "macos")]
+            {
+                use std::process::Command;
+                if let Ok(output) = Command::new("lsof").args(["-p", &pid.to_string(), "-Fn"]).output() {
+                    if output.status.success() {
+                        let out = String::from_utf8_lossy(&output.stdout);
+                        // 'n' lines include file paths; look for the first that is a directory and likely the cwd
+                        for line in out.lines() {
+                            if let Some(rest) = line.strip_prefix('n') {
+                                // Heuristic: if path exists and is a dir, return it
+                                if std::fs::metadata(rest).map(|m| m.is_dir()).unwrap_or(false) {
+                                    return Ok(rest.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+
+        // As a last resort return the initial cwd the PTY was spawned with
+        return Ok(session.initial_cwd.clone());
     }
     Ok(".".to_string())
+}
+
+/// Exposed command to request a best-effort kill of all PTYs from the frontend
+#[tauri::command]
+pub fn kill_all_ptys_cmd() -> Result<(), String> {
+    // Call the internal implementation which performs the actual draining and kills
+    kill_all_ptys();
+    Ok(())
+}
+
+/// Exposed command to send a signal (SIGINT/SIGTERM) to a specific PTY child process
+#[tauri::command]
+pub fn send_signal(id: String, sig: String) -> Result<(), String> {
+    // Lock mutably because on some platforms we may call child.kill()
+    let mut registry = PTY_REGISTRY.lock().map_err(|e| format!("Lock error: {}", e))?;
+    let session = registry.get_mut(&id).ok_or_else(|| format!("PTY session not found: {}", id))?;
+
+    #[cfg(unix)]
+    {
+        if let Some(pid) = session.child.process_id() {
+            let signo = match sig.as_str() {
+                "SIGINT" => libc::SIGINT,
+                "SIGTERM" => libc::SIGTERM,
+                _ => libc::SIGTERM,
+            };
+            let res = unsafe { libc::kill(pid as libc::pid_t, signo) };
+            if res != 0 {
+                return Err(format!("Failed to send signal {} to pid {}", signo, pid));
+            }
+            return Ok(());
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        // Windows: fall back to terminate the process (best-effort)
+        session.child.kill().map_err(|e| format!("Kill error: {}", e))?;
+        let _ = session.child.wait();
+        return Ok(());
+    }
+
+    Err("Unable to send signal on this platform".to_string())
 }

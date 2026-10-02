@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useAppStore } from "../lib/store";
-import { invoke } from "@tauri-apps/api/core";
 
 interface MenuItem {
   id: string;
@@ -37,15 +36,21 @@ const ContextMenu: React.FC = () => {
   const closeTabsToRight = useAppStore((s) => s.closeTabsToRight);
 
   useEffect(() => {
+    const debounceRef = { timer: 0 as any } as { timer: any };
     const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault();
 
-      const target = e.target as HTMLElement;
-      let items: MenuItem[] = [];
-      let type: "terminal" | "tab" | "workspace" = "terminal";
+      // Debounce quick repeated contextmenu events (fixes slow double-firing)
+      if (debounceRef.timer) {
+        clearTimeout(debounceRef.timer);
+      }
+      debounceRef.timer = setTimeout(() => {
+        const target = e.target as HTMLElement;
+        let items: MenuItem[] = [];
+        let type: "terminal" | "tab" | "workspace" = "terminal";
 
-      // Detect context menu type
-      if (target.closest("[data-context-type='tab']")) {
+        // Detect context menu type
+        if (target.closest("[data-context-type='tab']")) {
         type = "tab";
         items = [
           {
@@ -99,10 +104,14 @@ const ContextMenu: React.FC = () => {
               const tab = state.tabs.find((t) => t.id === activeTabId);
               if (!tab) return;
               try {
-                invoke('new_window', { tab_json: JSON.stringify(tab) }).catch(console.error);
-              } catch (e) {
-                console.error('Failed to create new window:', e);
-              }
+            // Serialize tab into sessionStorage for the new window to pick up
+            const key = 'zeyt:restore_tab';
+            sessionStorage.setItem(key, JSON.stringify(tab));
+            // Open a new browser window/tab which will run the same app and restore
+            window.open(window.location.href + '?restore_tab=1', '_blank');
+          } catch (e) {
+            console.error('Failed to open new window:', e);
+          }
             },
           },
         ];
@@ -187,6 +196,7 @@ const ContextMenu: React.FC = () => {
         items,
         type,
       });
+      }, 30);
     };
 
     window.addEventListener("contextmenu", handleContextMenu);
@@ -224,7 +234,7 @@ const ContextMenu: React.FC = () => {
   return (
     <div
       ref={menuRef}
-      className="fixed z-40 bg-[var(--bg-surface-2)] border border-[var(--border-color)] rounded shadow-lg min-w-48 animate-scaleIn"
+      className="fixed z-40 bg-[var(--bg-surface-2)] border border-[var(--border-color)] rounded shadow-lg min-w-48 transition-opacity duration-75"
       style={{
         left: `${x}px`,
         top: `${y}px`,

@@ -147,6 +147,7 @@ export interface Settings {
   smartCtrlC: boolean;
   destructiveWarnings: boolean;
   promptStyle: 'default' | 'minimal' | 'path' | 'symbol';
+  useWebGL?: boolean; // whether to attempt GPU-accelerated rendering
 }
 
 export const defaultSettings: Settings = {
@@ -161,4 +162,5 @@ export const defaultSettings: Settings = {
   smartCtrlC: true,
   destructiveWarnings: true,
   promptStyle: 'default',
+  useWebGL: true,
 };

@@ -37,6 +37,7 @@ export interface AppState {
   quickTerminalOpen: boolean;
   
   addTab: () => void;
+  importTab: (tab: Tab) => void;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
   updateTabTitle: (id: string, title: string) => void;
@@ -306,11 +307,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSettings: (newSettings) => {
-    set(state => {
-      const updated = { ...state.settings, ...newSettings };
-      invoke('save_settings', { settingsJson: JSON.stringify(updated) }).catch(console.error);
-      return { settings: updated };
-    });
+    // Update state FIRST, before any side effects — this way even if invoke
+    // throws synchronously (e.g. non-serializable data, Tauri permission issue),
+    // the store still updates and the UI responds immediately.
+    set(state => ({ settings: { ...state.settings, ...newSettings } }));
+    // Then persist asynchronously — errors are caught and logged, never
+    // prevent the user from seeing their setting change take effect.
+    invoke('save_settings', { settingsJson: JSON.stringify(get().settings) }).catch(err =>
+      console.error("Failed to save settings:", err)
+    );
   },
 
   // ── Workspaces ───────────────────────────────────────────
@@ -522,6 +527,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   }),
 
   // Advanced tab actions
+  importTab: (tab: Tab) => set((state) => {
+    // Remap pane and split ids to avoid collisions
+    const remap = new Map<string,string>();
+    const remapNode = (n: PaneNode): PaneNode => {
+      if (n.type === 'leaf') {
+        const newId = generateId();
+        remap.set(n.id, newId);
+        return { ...n, id: newId };
+      }
+      const first = remapNode(n.first);
+      const second = remapNode(n.second);
+      const newId = generateId();
+      remap.set(n.id, newId);
+      return { ...n, id: newId, first, second };
+    };
+
+    const newRoot = remapNode(tab.root);
+    const newActivePaneId = remap.get(tab.activePaneId) || (newRoot.type === 'leaf' ? newRoot.id : getFirstLeaf(newRoot));
+    const newTabId = generateId();
+    const imported: Tab = { id: newTabId, title: tab.title || 'Terminal', root: newRoot as PaneNode, activePaneId: newActivePaneId };
+    return { tabs: [...state.tabs, imported], activeTabId: newTabId, activePaneId: newActivePaneId };
+  }),
+
   duplicateTab: (tabId: string) => set((state) => {
     const sourceTab = state.tabs.find((t) => t.id === tabId);
     if (!sourceTab) return state;

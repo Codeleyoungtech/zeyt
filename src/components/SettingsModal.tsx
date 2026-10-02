@@ -2,6 +2,20 @@ import { useAppStore } from '../lib/store';
 import { themes } from '../lib/theme';
 import { useState, useEffect } from 'react';
 
+// Top-level ToggleSwitch implemented as a visible checkbox ("check ox") —
+// simple, reliable, and works across platforms.
+const ToggleSwitch = ({ checked, onChange }: { checked: boolean; onChange: () => void }) => (
+  <label className="inline-flex items-center cursor-pointer gap-2">
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={() => onChange()}
+      className="w-5 h-5 rounded-sm border border-[var(--border-color)] bg-[var(--bg-surface-3)] text-[var(--brand)] focus:outline-none"
+      aria-checked={checked}
+    />
+  </label>
+);
+
 type SettingsTab = 'appearance' | 'terminal' | 'keybindings' | 'notifications' | 'advanced';
 
 const DEFAULT_KEYBINDINGS = [
@@ -18,7 +32,13 @@ const DEFAULT_KEYBINDINGS = [
 ];
 
 export default function SettingsPanel() {
-  const { isSettingsOpen, toggleSettings, settings, updateSettings } = useAppStore();
+  // Use individual selectors so this component only re-renders when the
+  // specific slices it cares about change — not on every store mutation.
+  const isSettingsOpen = useAppStore(s => s.isSettingsOpen);
+  const toggleSettings = useAppStore(s => s.toggleSettings);
+  const settings = useAppStore(s => s.settings);
+  const updateSettings = useAppStore(s => s.updateSettings);
+  
   const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
   const [localFontSize, setLocalFontSize] = useState(settings?.fontSize || 14);
   const [activeScope, setActiveScope] = useState<'user' | 'workspace'>('user');
@@ -49,20 +69,6 @@ export default function SettingsPanel() {
   ];
 
   const currentTheme = themes[settings.themeId] || themes['default'];
-
-  // Pill toggle component (Zeyt style)
-  const ToggleSwitch = ({ checked, onChange }: { checked: boolean, onChange: () => void }) => (
-    <div
-      onClick={onChange}
-      className={`w-9 h-5 rounded-full transition-colors relative cursor-pointer shrink-0 ${
-        checked ? 'bg-[var(--brand)]' : 'bg-[var(--border-focus)]'
-      }`}
-    >
-      <div className={`w-3.5 h-3.5 rounded-full bg-white absolute top-[3px] transition-transform ${
-        checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
-      }`} />
-    </div>
-  );
 
   return (
     <div
@@ -448,6 +454,21 @@ export default function SettingsPanel() {
                       </div>
                       
                       <h3 className="text-[11px] font-bold text-[var(--brand)] uppercase tracking-widest mb-1 mt-4">Reset</h3>
+
+                      {/* WebGL / GPU Acceleration */}
+                      <div className="flex flex-col gap-1.5 mt-4">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-[13px] font-medium text-[var(--text-primary)]">GPU Acceleration (WebGL)</span>
+                        </div>
+                        <p className="text-[12px] text-[var(--text-secondary)] mb-1">Enable GPU-accelerated terminal rendering. Disable if you have an old integrated GPU that causes flicker or slow rendering.</p>
+                        <div className="flex items-center gap-3 mt-1">
+                          <ToggleSwitch
+                            checked={settings.useWebGL ?? true}
+                            onChange={() => updateSettings({ useWebGL: !(settings.useWebGL ?? true) })}
+                          />
+                          <span className="text-[13px] text-[var(--text-primary)]">Use GPU (WebGL)</span>
+                        </div>
+                      </div>
 
                       <div className="flex flex-col gap-1.5">
                         <div className="flex items-baseline gap-1.5">

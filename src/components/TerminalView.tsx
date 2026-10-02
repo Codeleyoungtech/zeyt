@@ -80,7 +80,8 @@ export default function TerminalView({ tabId, paneId, initialCwd }: TerminalView
         container.removeChild(termInstance.domElement);
       }
     };
-  }, [paneId, tabId, initialCwd]); 
+  }, [paneId, tabId, initialCwd]);
+
 
   // We handle settings updates globally, but just in case, TerminalRegistry can update all
   // The global useEffect in App.tsx handles Settings updates for the registry.
