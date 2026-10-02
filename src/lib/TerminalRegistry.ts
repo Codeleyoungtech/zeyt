@@ -43,6 +43,11 @@ export interface TerminalInstance {
   outputBuffer: string;
   outputFrameRequested: boolean;
   decoder: TextDecoder;
+  // Performance tracking
+  bytesReceived: number;
+  rateWindowStart: number;
+  rateCheckTimer: number;
+  webglDisabledForLoad: boolean;
 }
 
 const registry = new Map<string, TerminalInstance>();
@@ -140,6 +145,11 @@ export const TerminalRegistry = {
       outputBuffer: '',
       outputFrameRequested: false,
       decoder: new TextDecoder(),
+      // performance tracking
+      bytesReceived: 0,
+      rateWindowStart: Date.now(),
+      rateCheckTimer: 0,
+      webglDisabledForLoad: false,
     };
     registry.set(paneId, instance);
 
@@ -546,7 +556,9 @@ export const TerminalRegistry = {
 
         instance.unlisten = await onPtyOutput(instance.ptyId, (bytes) => {
           try {
-            // Decode bytes to string and batch writes to a single terminal.write per animation frame.
+            // Performance: track incoming bytes and batch writes to a single terminal.write per RAF.
+            instance.bytesReceived += bytes.length;
+
             const chunk = instance.decoder.decode(bytes);
             instance.outputBuffer += chunk;
             if (!instance.outputFrameRequested) {
@@ -564,6 +576,59 @@ export const TerminalRegistry = {
                 }
               });
             }
+
+            // Start a rate check timer if not present
+            if (!instance.rateCheckTimer) {
+              instance.rateWindowStart = Date.now();
+              instance.rateCheckTimer = window.setInterval(() => {
+                try {
+                  const now = Date.now();
+                  const elapsed = Math.max(1, now - instance.rateWindowStart);
+                  const bytes = instance.bytesReceived;
+                  const rateBps = (bytes / (elapsed / 1000)); // bytes per second
+                  // thresholds
+                  const DISABLE_WEBGL_RATE = 200 * 1024; // 200 KB/s
+                  const ENABLE_WEBGL_RATE = 50 * 1024; // 50 KB/s
+
+                  // If currently using WebGL and rate is too high, disable it for this pane
+                  if (instance.webglAddon && rateBps > DISABLE_WEBGL_RATE) {
+                    try {
+                      (instance.webglAddon as any).dispose?.();
+                    } catch (e) {}
+                    instance.webglAddon = undefined;
+                    instance.webglDisabledForLoad = true;
+                    if (activeWebGLContexts > 0) activeWebGLContexts--;
+                    console.warn('Disabling WebGL for pane due to high output rate:', instance.paneId, rateBps);
+                  }
+
+                  // If WebGL was disabled automatically and rate drops below re-enable threshold, try to re-enable
+                  if (!instance.webglAddon && instance.webglDisabledForLoad && rateBps < ENABLE_WEBGL_RATE) {
+                    const settings = useAppStore.getState().settings;
+                    const activeTab = useAppStore.getState().activeTabId;
+                    if (settings.useWebGL && instance.tabId === activeTab && activeWebGLContexts < MAX_WEBGL_CONTEXTS) {
+                      try {
+                        const webglAddon = new WebglAddon();
+                        instance.terminal.loadAddon(webglAddon);
+                        instance.webglAddon = webglAddon;
+                        instance.webglDisabledForLoad = false;
+                        activeWebGLContexts++;
+                        console.log('Re-enabled WebGL for pane after quiet period:', instance.paneId);
+                      } catch (e) {
+                        // keep disabled
+                        instance.webglDisabledForLoad = true;
+                      }
+                    }
+                  }
+
+                  // Reset counters every second window
+                  instance.bytesReceived = 0;
+                  instance.rateWindowStart = Date.now();
+                } catch (e) {
+                  // ignore
+                }
+              }, 1000);
+            }
+
           } catch (e) {
             // Fallback to direct write if decoding fails
             try { instance.terminal.write(bytes); } catch (e) { /* ignore */ }
@@ -616,6 +681,9 @@ export const TerminalRegistry = {
         const activeTabId = useAppStore.getState().activeTabId;
         // Only poll CWD for panes that are in the active tab to reduce IPC on old machines
         if (activeTabId !== tabId) return;
+
+        // Skip polling if output rate is very high (avoid adding IPC under load)
+        if (instance.rateWindowStart && instance.bytesReceived > 50 * 1024) return;
 
         const currentCwd = await invoke<string>("get_pty_cwd", {
           id: instance.ptyId,
