@@ -28,6 +28,8 @@ export default function TerminalView({ tabId, paneId, initialCwd }: TerminalView
       // Clear search results visually when closed
       const termInstance = TerminalRegistry.get(paneId);
       termInstance?.searchAddon.clearDecorations();
+      // Return focus to terminal after closing search.
+      termInstance?.terminal.focus();
     }
   }, [isSearchActive, paneId]);
 
@@ -92,6 +94,15 @@ export default function TerminalView({ tabId, paneId, initialCwd }: TerminalView
   });
   const isActive = activeTabId === tabId && activePaneId === paneId;
 
+  useEffect(() => {
+    if (isActive && !isSearchActive) {
+      const termInstance = TerminalRegistry.get(paneId);
+      if (termInstance) {
+        requestAnimationFrame(() => termInstance.terminal.focus());
+      }
+    }
+  }, [isActive, isSearchActive, paneId]);
+
   return (
     <div 
       className="w-full h-full flex flex-col overflow-hidden bg-[var(--bg-base)]"
@@ -100,6 +111,8 @@ export default function TerminalView({ tabId, paneId, initialCwd }: TerminalView
         if (state.activeTabId === tabId) {
           state.setActivePane(paneId);
         }
+        const termInstance = TerminalRegistry.get(paneId);
+        termInstance?.terminal.focus();
       }}
     >
       <style>{`

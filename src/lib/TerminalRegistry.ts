@@ -378,7 +378,7 @@ export const TerminalRegistry = {
 
     const encoder = new TextEncoder();
     
-    // PTY write buffering helper: accumulate writes over ~16ms windows (60fps)
+    // PTY write buffering helper for bursty input (e.g. paste)
     const flushWriteBuffer = () => {
       if (instance.writeBuffer.length > 0 && instance.ptyId) {
         const combined = instance.writeBuffer.join("");
@@ -389,9 +389,14 @@ export const TerminalRegistry = {
     };
 
     const bufferedWrite = (data: string) => {
+      // Single-character typing should go through immediately for low-latency feel.
+      if (data.length === 1 && data !== "\r" && instance.ptyId) {
+        writePty(instance.ptyId, encoder.encode(data));
+        return;
+      }
       instance.writeBuffer.push(data);
       if (instance.writeBufferTimer === null) {
-        instance.writeBufferTimer = window.setTimeout(flushWriteBuffer, 16);
+        instance.writeBufferTimer = window.setTimeout(flushWriteBuffer, 4);
       }
     };
 
@@ -417,16 +422,6 @@ export const TerminalRegistry = {
                 command: cmd,
               }).catch(console.error);
 
-              // MVP: append a command block divider to visually separate command output
-              try {
-                const divider = document.createElement('div');
-                divider.className = 'command-block-divider';
-                const time = new Date().toLocaleTimeString();
-                divider.textContent = `── ${time} ──`;
-                instance.domElement.appendChild(divider);
-              } catch (e) {
-                // ignore DOM failures
-              }
             }
           }
           // Clear suggestion
@@ -434,6 +429,22 @@ export const TerminalRegistry = {
           instance.ghostElement.textContent = "";
           
           bufferedWrite(data);
+
+          // Keep keyboard focus on the active terminal after command submit.
+          // This fixes cases where focus is dropped after Enter and users must click again.
+          const state = useAppStore.getState();
+          const activeTab = state.activeTabId;
+          const activePane = state.tabs.find(t => t.id === tabId)?.activePaneId;
+          const searchOpenForThisPane = state.searchPaneId === paneId;
+          if (activeTab === tabId && activePane === paneId && !searchOpenForThisPane) {
+            requestAnimationFrame(() => {
+              try {
+                terminal.focus();
+              } catch (e) {
+                // ignore
+              }
+            });
+          }
         } else if (
           (data === "\t" || data === "\x1b[C") &&
           instance.currentSuggestion
@@ -559,9 +570,16 @@ export const TerminalRegistry = {
             // Performance: track incoming bytes and batch writes to a single terminal.write per RAF.
             instance.bytesReceived += bytes.length;
 
-            const chunk = instance.decoder.decode(bytes);
-            instance.outputBuffer += chunk;
-            if (!instance.outputFrameRequested) {
+            const chunk = instance.decoder.decode(bytes, { stream: true });
+
+            // Fast path for interactive echo: tiny chunks are written immediately.
+            if (!instance.outputFrameRequested && instance.outputBuffer.length === 0 && chunk.length <= 8) {
+              instance.terminal.write(chunk);
+            } else {
+              instance.outputBuffer += chunk;
+            }
+
+            if (!instance.outputFrameRequested && instance.outputBuffer.length > 0) {
               instance.outputFrameRequested = true;
               requestAnimationFrame(() => {
                 try {
@@ -655,15 +673,6 @@ export const TerminalRegistry = {
               }
             }
 
-            // Append a small exit badge near the last divider (MVP)
-            try {
-              const badge = document.createElement('div');
-              badge.className = 'command-exit-badge';
-              badge.textContent = `Exited — ${runtimeSecs}s`;
-              instance.domElement.appendChild(badge);
-            } catch (e) {
-              // ignore DOM failures
-            }
           },
         );
         instance.unlistenExit = exitUnlisten;
@@ -710,6 +719,10 @@ export const TerminalRegistry = {
       }
       if (instance.suggestionDebounceTimer !== null) {
         clearTimeout(instance.suggestionDebounceTimer);
+      }
+      if (instance.rateCheckTimer) {
+        clearInterval(instance.rateCheckTimer);
+        instance.rateCheckTimer = 0;
       }
       if (instance.unlisten) instance.unlisten();
       if (instance.unlistenExit) instance.unlistenExit();
